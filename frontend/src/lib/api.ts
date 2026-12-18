@@ -2005,9 +2005,12 @@ export interface UserProfileApi {
   displayName?: string | null;
   bio?: string | null;
   email?: string | null;
+  emailVerifiedAt?: string | null;
   notifyOnDispute?: boolean;
   notifyOnRelease?: boolean;
   notifyOnRefund?: boolean;
+  notifyOnProposal?: boolean;
+  notifyOnAssignment?: boolean;
 }
 
 export interface UpdateUserProfileInput {
@@ -2017,6 +2020,8 @@ export interface UpdateUserProfileInput {
   notifyOnDispute?: boolean;
   notifyOnRelease?: boolean;
   notifyOnRefund?: boolean;
+  notifyOnProposal?: boolean;
+  notifyOnAssignment?: boolean;
 }
 
 /** Read a public profile (and, for the owner, the notification preferences). */

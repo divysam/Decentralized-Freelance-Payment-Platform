@@ -7,6 +7,9 @@
  * the address's escrows (issue #72), an address with nothing yet, and a read that
  * failed. The wallet, the SDK and the API client are mocked — no network, no
  * Freighter.
+ *
+ * Issue #448: additionally covers all five notifyOn* flags, email verification
+ * state, the separate email/pref save flows, and the pending-verification path.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -235,17 +238,23 @@ describe("Profile reputation", () => {
       id: "u-1",
       stellarAddress: ADDRESS,
       email: "existing@example.com",
+      emailVerifiedAt: "2026-01-01T00:00:00.000Z",
       notifyOnDispute: true,
       notifyOnRelease: false,
       notifyOnRefund: true,
+      notifyOnProposal: false,
+      notifyOnAssignment: true,
     });
     h.api.updateUserProfile.mockResolvedValue({
       id: "u-1",
       stellarAddress: ADDRESS,
-      email: "newemail@example.com",
+      email: "existing@example.com",
+      emailVerifiedAt: "2026-01-01T00:00:00.000Z",
       notifyOnDispute: true,
       notifyOnRelease: true,
       notifyOnRefund: false,
+      notifyOnProposal: true,
+      notifyOnAssignment: false,
     });
 
     render(<Profile />);
@@ -261,38 +270,48 @@ describe("Profile reputation", () => {
     ) as HTMLInputElement;
     const releaseCheckbox = screen.getByLabelText("A milestone is released") as HTMLInputElement;
     const refundCheckbox = screen.getByLabelText("An escrow is refunded") as HTMLInputElement;
+    const proposalCheckbox = screen.getByLabelText(
+      "A freelancer submits a proposal on one of my jobs",
+    ) as HTMLInputElement;
+    const assignmentCheckbox = screen.getByLabelText(
+      "I am assigned to a job",
+    ) as HTMLInputElement;
 
     expect(disputeCheckbox.checked).toBe(true);
     expect(releaseCheckbox.checked).toBe(false);
     expect(refundCheckbox.checked).toBe(true);
+    expect(proposalCheckbox.checked).toBe(false);
+    expect(assignmentCheckbox.checked).toBe(true);
 
-    // Modify form values
-    fireEvent.change(emailInput, { target: { value: "newemail@example.com" } });
+    // Modify notification prefs
     fireEvent.click(releaseCheckbox);
     fireEvent.click(refundCheckbox);
+    fireEvent.click(proposalCheckbox);
+    fireEvent.click(assignmentCheckbox);
 
     expect(releaseCheckbox.checked).toBe(true);
     expect(refundCheckbox.checked).toBe(false);
+    expect(proposalCheckbox.checked).toBe(true);
+    expect(assignmentCheckbox.checked).toBe(false);
 
-    // Submit form
+    // Submit the prefs form (not the email form)
     fireEvent.click(screen.getByRole("button", { name: "Save Preferences" }));
 
     await waitFor(() => {
       expect(h.api.authenticate).toHaveBeenCalledWith(ADDRESS, h.wallet.signMessage);
       expect(h.api.updateUserProfile).toHaveBeenCalledWith(
         {
-          email: "newemail@example.com",
           notifyOnDispute: true,
           notifyOnRelease: true,
           notifyOnRefund: false,
+          notifyOnProposal: true,
+          notifyOnAssignment: false,
         },
         "test-jwt-token",
       );
     });
 
-    expect(
-      await screen.findByText("Notification preferences saved successfully."),
-    ).toBeTruthy();
+    expect(await screen.findByText("Notification preferences saved.")).toBeTruthy();
   });
 });
 
@@ -437,5 +456,211 @@ describe("Profile transaction history (#72)", () => {
     render(<Profile />);
 
     expect(await screen.findByText("No on-chain activity yet.")).toBeTruthy();
+  });
+});
+
+describe("Profile notification preferences — issue #448", () => {
+  it("loads and displays all five notification toggles for the owner", async () => {
+    h.wallet.publicKey = ADDRESS;
+    h.api.fetchUserProfile.mockResolvedValue({
+      id: "u-1",
+      stellarAddress: ADDRESS,
+      email: "owner@example.com",
+      emailVerifiedAt: "2026-05-01T00:00:00.000Z",
+      notifyOnDispute: true,
+      notifyOnRelease: true,
+      notifyOnRefund: false,
+      notifyOnProposal: true,
+      notifyOnAssignment: false,
+    });
+
+    render(<Profile />);
+
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText("A dispute is opened on one of my jobs") as HTMLInputElement)
+          .checked,
+      ).toBe(true);
+    });
+    expect(
+      (screen.getByLabelText("A milestone is released") as HTMLInputElement).checked,
+    ).toBe(true);
+    expect((screen.getByLabelText("An escrow is refunded") as HTMLInputElement).checked).toBe(
+      false,
+    );
+    expect(
+      (
+        screen.getByLabelText(
+          "A freelancer submits a proposal on one of my jobs",
+        ) as HTMLInputElement
+      ).checked,
+    ).toBe(true);
+    expect(
+      (screen.getByLabelText("I am assigned to a job") as HTMLInputElement).checked,
+    ).toBe(false);
+  });
+
+  it("shows verified email status when emailVerifiedAt is set", async () => {
+    h.wallet.publicKey = ADDRESS;
+    h.api.fetchUserProfile.mockResolvedValue({
+      id: "u-1",
+      stellarAddress: ADDRESS,
+      email: "verified@example.com",
+      emailVerifiedAt: "2026-05-01T00:00:00.000Z",
+      notifyOnDispute: true,
+      notifyOnRelease: true,
+      notifyOnRefund: true,
+      notifyOnProposal: true,
+      notifyOnAssignment: true,
+    });
+
+    render(<Profile />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Email verified on/)).toBeTruthy();
+    });
+  });
+
+  it("shows unverified warning when email is set but emailVerifiedAt is null", async () => {
+    h.wallet.publicKey = ADDRESS;
+    h.api.fetchUserProfile.mockResolvedValue({
+      id: "u-1",
+      stellarAddress: ADDRESS,
+      email: "pending@example.com",
+      emailVerifiedAt: null,
+      notifyOnDispute: false,
+      notifyOnRelease: false,
+      notifyOnRefund: false,
+      notifyOnProposal: false,
+      notifyOnAssignment: false,
+    });
+
+    render(<Profile />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Email not yet verified. Notifications require a verified address."),
+      ).toBeTruthy();
+    });
+  });
+
+  it("saves email separately from notification prefs", async () => {
+    h.wallet.publicKey = ADDRESS;
+    h.api.fetchUserProfile.mockResolvedValue({
+      id: "u-1",
+      stellarAddress: ADDRESS,
+      email: "old@example.com",
+      emailVerifiedAt: "2026-05-01T00:00:00.000Z",
+      notifyOnDispute: true,
+      notifyOnRelease: true,
+      notifyOnRefund: true,
+      notifyOnProposal: true,
+      notifyOnAssignment: true,
+    });
+    h.api.updateUserProfile.mockResolvedValue({
+      id: "u-1",
+      stellarAddress: ADDRESS,
+      email: "new@example.com",
+      emailVerifiedAt: "2026-05-01T00:00:00.000Z",
+    });
+
+    render(<Profile />);
+
+    const emailInput = (await screen.findByLabelText("Email Address")) as HTMLInputElement;
+    await waitFor(() => expect(emailInput.value).toBe("old@example.com"));
+
+    fireEvent.change(emailInput, { target: { value: "new@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Email" }));
+
+    await waitFor(() => {
+      expect(h.api.updateUserProfile).toHaveBeenCalledWith(
+        { email: "new@example.com" },
+        "test-jwt-token",
+      );
+    });
+
+    expect(await screen.findByText("Email address saved.")).toBeTruthy();
+  });
+
+  it("shows pending-verification message when saving a new email resets prefs", async () => {
+    h.wallet.publicKey = ADDRESS;
+    h.api.fetchUserProfile.mockResolvedValue({
+      id: "u-1",
+      stellarAddress: ADDRESS,
+      email: "old@example.com",
+      emailVerifiedAt: "2026-05-01T00:00:00.000Z",
+      notifyOnDispute: true,
+      notifyOnRelease: true,
+      notifyOnRefund: true,
+      notifyOnProposal: true,
+      notifyOnAssignment: true,
+    });
+    // Backend resets verification and prefs when email changes.
+    h.api.updateUserProfile.mockResolvedValue({
+      id: "u-1",
+      stellarAddress: ADDRESS,
+      email: "changed@example.com",
+      emailVerifiedAt: null,
+      notifyOnDispute: false,
+      notifyOnRelease: false,
+      notifyOnRefund: false,
+      notifyOnProposal: false,
+      notifyOnAssignment: false,
+    });
+
+    render(<Profile />);
+
+    const emailInput = (await screen.findByLabelText("Email Address")) as HTMLInputElement;
+    await waitFor(() => expect(emailInput.value).toBe("old@example.com"));
+
+    fireEvent.change(emailInput, { target: { value: "changed@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Email" }));
+
+    // The page must NOT show a generic "saved" message — it must surface that
+    // verification is now required (issue #448).
+    expect(
+      await screen.findByText(
+        "Verification email sent. Check your inbox and verify before enabling notifications.",
+      ),
+    ).toBeTruthy();
+
+    // All toggles should now reflect the reset state from the backend.
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText("A milestone is released") as HTMLInputElement).checked,
+      ).toBe(false);
+    });
+  });
+
+  it("surfaces a backend error from saving prefs rather than optimistically succeeding", async () => {
+    h.wallet.publicKey = ADDRESS;
+    h.api.fetchUserProfile.mockResolvedValue({
+      id: "u-1",
+      stellarAddress: ADDRESS,
+      email: null,
+      emailVerifiedAt: null,
+      notifyOnDispute: false,
+      notifyOnRelease: false,
+      notifyOnRefund: false,
+      notifyOnProposal: false,
+      notifyOnAssignment: false,
+    });
+    h.api.updateUserProfile.mockRejectedValue(
+      new Error("Email must be verified before enabling notifications."),
+    );
+
+    render(<Profile />);
+
+    // Wait for the form to render.
+    await screen.findByRole("button", { name: "Save Preferences" });
+
+    fireEvent.click(
+      screen.getByLabelText("A dispute is opened on one of my jobs"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save Preferences" }));
+
+    expect(
+      await screen.findByText("Email must be verified before enabling notifications."),
+    ).toBeTruthy();
   });
 });

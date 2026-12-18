@@ -18,6 +18,9 @@
  * - "No ratings yet" is only shown after the contract has actually answered: a
  *   failed read is reported as a network/configuration problem, never as an
  *   empty reputation.
+ * - Issue #448: all five notifyOn* flags are managed here, email verification
+ *   state is displayed, and email update is separated from notification pref
+ *   updates so a backend reset does not silently appear as a success.
  */
 
 import { useEffect, useState } from "react";
@@ -69,14 +72,26 @@ export default function Profile() {
   const [transactionPage, setTransactionPage] = useState(1);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
-  // Notification preferences (issue #67): only the profile's owner may see or
-  // edit them, and they live off-chain on the `User` row.
+  // Notification preferences (issue #67, #448): only the profile's owner may see
+  // or edit them, and they live off-chain on the `User` row.
   const { publicKey, signMessage } = useWallet();
   const isOwner = Boolean(publicKey && address && publicKey === address);
+
+  // Email section (issue #448): separate from notification pref updates so that
+  // a verification-required reset by the backend is surfaced, not silently swallowed.
   const [email, setEmail] = useState("");
+  const [emailVerifiedAt, setEmailVerifiedAt] = useState<string | null>(null);
+  const [emailStatus, setEmailStatus] = useState<
+    "idle" | "saving" | "pending-verification" | "saved" | "error"
+  >("idle");
+  const [emailMessage, setEmailMessage] = useState<string | null>(null);
+
+  // Notification preference state for all five flags (issue #448).
   const [notifyOnDispute, setNotifyOnDispute] = useState(true);
   const [notifyOnRelease, setNotifyOnRelease] = useState(true);
   const [notifyOnRefund, setNotifyOnRefund] = useState(true);
+  const [notifyOnProposal, setNotifyOnProposal] = useState(true);
+  const [notifyOnAssignment, setNotifyOnAssignment] = useState(true);
   const [prefStatus, setPrefStatus] = useState<
     "idle" | "loading" | "saving" | "saved" | "error"
   >("idle");
@@ -158,9 +173,12 @@ export default function Profile() {
         if (!active) return;
         if (profile) {
           setEmail(profile.email ?? "");
+          setEmailVerifiedAt(profile.emailVerifiedAt ?? null);
           setNotifyOnDispute(profile.notifyOnDispute ?? true);
           setNotifyOnRelease(profile.notifyOnRelease ?? true);
           setNotifyOnRefund(profile.notifyOnRefund ?? true);
+          setNotifyOnProposal(profile.notifyOnProposal ?? true);
+          setNotifyOnAssignment(profile.notifyOnAssignment ?? true);
         }
         setPrefStatus("idle");
       })
@@ -174,6 +192,47 @@ export default function Profile() {
     };
   }, [isOwner, address]);
 
+  /**
+   * Save only the email address. When the backend sends a verification email and
+   * resets notification prefs, the UI shows "pending verification" rather than a
+   * generic success (issue #448).
+   */
+  async function handleSaveEmail(e: React.FormEvent) {
+    e.preventDefault();
+    if (!publicKey || !signMessage) return;
+    setEmailStatus("saving");
+    setEmailMessage(null);
+    try {
+      const token = await authenticate(publicKey, signMessage);
+      const updated = await updateUserProfile({ email: email.trim() || null }, token);
+      // If the email changed and verification was reset, the backend clears all
+      // notification prefs. Reflect that in state so we don't show stale toggles.
+      if (updated.emailVerifiedAt !== emailVerifiedAt) {
+        setEmailVerifiedAt(updated.emailVerifiedAt ?? null);
+        setNotifyOnDispute(updated.notifyOnDispute ?? false);
+        setNotifyOnRelease(updated.notifyOnRelease ?? false);
+        setNotifyOnRefund(updated.notifyOnRefund ?? false);
+        setNotifyOnProposal(updated.notifyOnProposal ?? false);
+        setNotifyOnAssignment(updated.notifyOnAssignment ?? false);
+        setEmailStatus("pending-verification");
+        setEmailMessage(
+          "Verification email sent. Check your inbox and verify before enabling notifications.",
+        );
+      } else {
+        setEmailStatus("saved");
+        setEmailMessage("Email address saved.");
+      }
+    } catch (err) {
+      setEmailStatus("error");
+      setEmailMessage(err instanceof Error ? err.message : "Failed to save email.");
+    }
+  }
+
+  /**
+   * Save only the five notification preference toggles. Requires a verified email
+   * on the server side; the backend 400 is surfaced here rather than optimistically
+   * reporting success (issue #448).
+   */
   async function handleSavePreferences(e: React.FormEvent) {
     e.preventDefault();
     if (!publicKey || !signMessage) return;
@@ -183,15 +242,16 @@ export default function Profile() {
       const token = await authenticate(publicKey, signMessage);
       await updateUserProfile(
         {
-          email: email.trim() || null,
           notifyOnDispute,
           notifyOnRelease,
           notifyOnRefund,
+          notifyOnProposal,
+          notifyOnAssignment,
         },
         token,
       );
       setPrefStatus("saved");
-      setPrefMessage("Notification preferences saved successfully.");
+      setPrefMessage("Notification preferences saved.");
     } catch (err) {
       setPrefStatus("error");
       setPrefMessage(err instanceof Error ? err.message : "Failed to save preferences.");
@@ -202,6 +262,8 @@ export default function Profile() {
   // aggregates written before weighting existed. Uses pure bigint arithmetic
   // so large u64/i128 totals never lose precision via Number() (#526).
   const average = formatReputationAverage(reputation, 2);
+
+  const emailIsVerified = Boolean(emailVerifiedAt);
 
   return (
     <Layout>
@@ -392,7 +454,9 @@ export default function Profile() {
             and never affects an on-chain action.
           </p>
 
-          <form onSubmit={(e) => void handleSavePreferences(e)}>
+          {/* Email address sub-form — separated so a new email triggers
+              verification and updates the UI without silently resetting prefs. */}
+          <form onSubmit={(e) => void handleSaveEmail(e)}>
             <p>
               <label htmlFor="user-email">
                 Email Address
@@ -407,6 +471,41 @@ export default function Profile() {
               </label>
             </p>
 
+            {/* Verification status (issue #448) */}
+            {email && (
+              <p
+                role={emailIsVerified ? "status" : "alert"}
+                aria-live="polite"
+                className={emailIsVerified ? "muted" : "alert alert-warning"}
+              >
+                {emailIsVerified
+                  ? `Email verified on ${formatDate(emailVerifiedAt!)}.`
+                  : "Email not yet verified. Notifications require a verified address."}
+              </p>
+            )}
+
+            {emailMessage && (
+              <p
+                role={
+                  emailStatus === "error" || emailStatus === "pending-verification"
+                    ? "alert"
+                    : "status"
+                }
+              >
+                {emailMessage}
+              </p>
+            )}
+
+            <button type="submit" disabled={emailStatus === "saving"}>
+              {emailStatus === "saving" ? "Saving…" : "Save Email"}
+            </button>
+          </form>
+
+          {/* Notification preference toggles — a separate form so saving prefs
+              never also changes the email, and so the backend 400 for an
+              unverified email is surfaced rather than hidden behind a success
+              message (issue #448). */}
+          <form onSubmit={(e) => void handleSavePreferences(e)}>
             <fieldset>
               <legend>Notify me when:</legend>
 
@@ -436,13 +535,31 @@ export default function Profile() {
                 />{" "}
                 An escrow is refunded
               </label>
+              <br />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={notifyOnProposal}
+                  onChange={(e) => setNotifyOnProposal(e.target.checked)}
+                />{" "}
+                A freelancer submits a proposal on one of my jobs
+              </label>
+              <br />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={notifyOnAssignment}
+                  onChange={(e) => setNotifyOnAssignment(e.target.checked)}
+                />{" "}
+                I am assigned to a job
+              </label>
             </fieldset>
 
             {prefMessage && (
               <p role={prefStatus === "error" ? "alert" : "status"}>{prefMessage}</p>
             )}
 
-            <button type="submit" disabled={prefStatus === "saving"}>
+            <button type="submit" disabled={prefStatus === "saving" || prefStatus === "loading"}>
               {prefStatus === "saving" ? "Saving…" : "Save Preferences"}
             </button>
           </form>
