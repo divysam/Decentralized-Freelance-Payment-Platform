@@ -19,7 +19,7 @@
  * Templates live in the browser, keyed per wallet (`lib/templates.ts`).
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import Layout from "../components/Layout";
 import FiatEstimate from "../components/FiatEstimate";
@@ -54,10 +54,17 @@ import {
   type PendingEscrowRecord,
 } from "../lib/recovery";
 
-/** Key used to persist the job draft form state. */
+/** Key prefix used to persist the job draft form state, scoped per wallet. */
 const DRAFT_KEY = "postjob_draft";
 
+/** Drafts older than this are ignored and removed. */
+const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+const draftKeyFor = (wallet: string | null) =>
+  wallet ? `${DRAFT_KEY}:${wallet}` : null;
+
 interface JobDraft {
+  savedAt?: number;
   title: string;
   description: string;
   freelancer: string;
@@ -110,6 +117,20 @@ function validateAmountInput(value: string, decimals: number): string | null {
   return null;
 }
 
+/** Longest escrow the contract accepts (MAX_ESCROW_DURATION_SECONDS). */
+const MAX_EXPIRY_DAYS = 365;
+
+/** Whole days between 1 and the contract maximum, or an error message. */
+function validateExpiryDays(value: string): string | null {
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) return "Enter the expiry as a whole number of days.";
+  const days = Number(trimmed);
+  if (!Number.isSafeInteger(days) || days < 1 || days > MAX_EXPIRY_DAYS) {
+    return `Expiry must be between 1 and ${MAX_EXPIRY_DAYS} days.`;
+  }
+  return null;
+}
+
 /**
  * Base units for one row's raw input, treating anything that is not a plain
  * decimal (empty or mid-typing like `.`) as zero so the live total never throws.
@@ -128,33 +149,35 @@ export default function PostJob() {
   const { createAndFund, fundEscrow, getEscrow, isPending, error } = useEscrow();
   const { publicKey, connect, connecting, signMessage } = useWallet();
 
-  // Load draft from localStorage or use defaults
-  const loadDraft = (): JobDraft => {
+  const emptyDraft = (): JobDraft => ({
+    title: "",
+    description: "",
+    freelancer: "",
+    assetSymbol: ASSETS.find((a) => a.contractId)?.symbol ?? ASSETS[0]?.symbol ?? "USDC",
+    expiryDays: "30",
+    selectedTags: [],
+    rows: [{ amount: "" }],
+  });
+
+  // Only the connected wallet's own, unexpired draft is ever loaded.
+  const loadDraft = (wallet: string | null): JobDraft => {
+    const key = draftKeyFor(wallet);
+    if (!key) return emptyDraft();
     try {
-      const raw = localStorage.getItem(DRAFT_KEY);
-      return raw ? (JSON.parse(raw) as JobDraft) : {
-        title: "",
-        description: "",
-        freelancer: "",
-        assetSymbol: ASSETS.find((a) => a.contractId)?.symbol ?? ASSETS[0]?.symbol ?? "USDC",
-        expiryDays: "30",
-        selectedTags: [],
-        rows: [{ amount: "" }],
-      };
+      const raw = localStorage.getItem(key);
+      if (!raw) return emptyDraft();
+      const saved = JSON.parse(raw) as JobDraft;
+      if (!saved.savedAt || Date.now() - saved.savedAt > DRAFT_TTL_MS) {
+        localStorage.removeItem(key);
+        return emptyDraft();
+      }
+      return saved;
     } catch {
-      return {
-        title: "",
-        description: "",
-        freelancer: "",
-        assetSymbol: ASSETS.find((a) => a.contractId)?.symbol ?? ASSETS[0]?.symbol ?? "USDC",
-        expiryDays: "30",
-        selectedTags: [],
-        rows: [{ amount: "" }],
-      };
+      return emptyDraft();
     }
   };
 
-  const draft = loadDraft();
+  const draft = loadDraft(publicKey);
 
   // A freelancer invite link (`?freelancer=G...`, issue #80) wins over a stale
   // draft: opening the link is a deliberate choice, and pre-filling the address
@@ -182,9 +205,16 @@ export default function PostJob() {
   const asset = getAsset(assetSymbol);
   const rates = useFiatRates();
 
+  // The draft on screen belongs to this wallet; the effect below swaps it when
+  // the wallet changes. Must stay declared before the save effect.
+  const draftOwner = useRef(publicKey);
+
   // Save draft to localStorage whenever form state changes
   useEffect(() => {
+    const key = draftKeyFor(publicKey);
+    if (!key || draftOwner.current !== publicKey) return;
     const currentDraft: JobDraft = {
+      savedAt: Date.now(),
       title,
       description,
       freelancer,
@@ -193,8 +223,36 @@ export default function PostJob() {
       selectedTags,
       rows,
     };
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(currentDraft));
-  }, [title, description, freelancer, assetSymbol, expiryDays, selectedTags, rows]);
+    localStorage.setItem(key, JSON.stringify(currentDraft));
+  }, [publicKey, title, description, freelancer, assetSymbol, expiryDays, selectedTags, rows]);
+
+  function applyDraft(next: JobDraft) {
+    setTitle(next.title);
+    setDescription(next.description);
+    setFreelancer(next.freelancer);
+    setAssetSymbol(next.assetSymbol);
+    setExpiryDays(next.expiryDays);
+    setSelectedTags(next.selectedTags);
+    setRows(next.rows);
+  }
+
+  function clearDraft() {
+    const key = draftKeyFor(publicKey);
+    if (key) localStorage.removeItem(key);
+    applyDraft(emptyDraft());
+  }
+
+  // Switching or disconnecting a wallet must not carry its draft over.
+  useEffect(() => {
+    // the old unscoped key from earlier versions could belong to anyone
+    localStorage.removeItem(DRAFT_KEY);
+    if (draftOwner.current === publicKey) return;
+    const previous = draftKeyFor(draftOwner.current);
+    if (!publicKey && previous) localStorage.removeItem(previous);
+    draftOwner.current = publicKey;
+    applyDraft(loadDraft(publicKey));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [publicKey]);
 
   // Pending recovery records are scoped to the connected wallet and expire
   // (issue #509); read/validate whenever the wallet changes.
@@ -269,6 +327,7 @@ export default function PostJob() {
 
   const amountErrors = rows.map((r) => validateAmountInput(r.amount, asset.decimals));
   const hasAmountError = amountErrors.some((err) => err !== null);
+  const expiryError = validateExpiryDays(expiryDays);
 
   // Live USD estimate for the whole job: sum each row's fiat value so the total
   // tracks milestone additions, edits and removals. `estimateFiat` returns null
@@ -362,7 +421,7 @@ export default function PostJob() {
       if (existing?.id) {
         clearPendingEscrow();
         setPendingEscrow(null);
-        localStorage.removeItem(DRAFT_KEY);
+        localStorage.removeItem(draftKeyFor(record.wallet) ?? DRAFT_KEY);
         setCreated({
           id: BigInt(record.escrowId),
           hash: record.fundTxHash ?? record.createTxHash,
@@ -397,7 +456,7 @@ export default function PostJob() {
       await linkEscrowId(jobId, numericEscrowId, token);
       clearPendingEscrow();
       setPendingEscrow(null);
-      localStorage.removeItem(DRAFT_KEY);
+      localStorage.removeItem(draftKeyFor(record.wallet) ?? DRAFT_KEY);
       setCreated({
         id: BigInt(record.escrowId),
         hash: record.fundTxHash ?? record.createTxHash,
@@ -477,15 +536,18 @@ export default function PostJob() {
       setRecordError("Fix the highlighted milestone amounts before submitting.");
       return;
     }
-    if (rows.some((r) => amountToBaseUnits(r.amount, asset.decimals) <= 0n)) return;
-    if (rows.some((r) => getDeadlineError(r.deadline) !== null)) return;
-
-    setRecordError(null);
-    const expiryDaysNum = Number(expiryDays);
-    if (!Number.isFinite(expiryDaysNum) || expiryDaysNum <= 0) {
-      setRecordError("Enter a valid expiry in days.");
+    if (rows.some((r) => amountToBaseUnits(r.amount, asset.decimals) <= 0n)) {
+      setRecordError("Enter an amount greater than zero for every milestone.");
       return;
     }
+    if (rows.some((r) => getDeadlineError(r.deadline) !== null)) return;
+    if (expiryError) {
+      setRecordError(expiryError);
+      return;
+    }
+
+    setRecordError(null);
+    const expiryDaysNum = Number(expiryDays.trim());
     const expirySeconds = Math.floor(Date.now() / 1000) + expiryDaysNum * 86400;
     const expiry = BigInt(expirySeconds);
     const expiresAt = new Date(expirySeconds * 1000).toISOString();
@@ -860,10 +922,20 @@ export default function PostJob() {
               id="post-job-expiry"
               type="number"
               min="1"
+              max={MAX_EXPIRY_DAYS}
+              step="1"
               value={expiryDays}
               onChange={(e) => setExpiryDays(e.target.value)}
+              aria-invalid={expiryError !== null}
+              aria-describedby={expiryError ? "post-job-expiry-error" : undefined}
             />
           </label>
+          {expiryError && (
+            <span id="post-job-expiry-error" className="error" role="alert">
+              {" "}
+              {expiryError}
+            </span>
+          )}
         </p>
 
         <button
@@ -874,7 +946,8 @@ export default function PostJob() {
             connecting ||
             !asset.contractId ||
             pendingEscrow !== null ||
-            hasAmountError
+            hasAmountError ||
+            expiryError !== null
           }
           aria-busy={isPending("create")}
         >
@@ -883,6 +956,9 @@ export default function PostJob() {
             : publicKey
               ? "Create & Fund Escrow"
               : "Connect & Continue"}
+        </button>{" "}
+        <button type="button" onClick={clearDraft} disabled={!publicKey}>
+          Clear draft
         </button>
       </form>
 
