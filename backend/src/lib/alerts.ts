@@ -12,7 +12,7 @@
  * when configured thresholds are exceeded.
  */
 
-import { SorobanRpc } from "@stellar/stellar-sdk";
+import { rpc as SorobanRpc } from "@stellar/stellar-sdk";
 import { config } from "../config";
 import { prisma } from "../db";
 import { setIndexerMetrics, indexerRetentionGapLedgers, sloAlertsTotal } from "./metrics";

@@ -16,7 +16,7 @@ import {
   Contract,
   Networks,
   scValToNative,
-  SorobanRpc,
+  rpc as SorobanRpc,
   TransactionBuilder,
   nativeToScVal,
   xdr,

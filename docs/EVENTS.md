@@ -140,6 +140,9 @@ Data fields are listed in declaration order (map keys are field-name symbols).
 | `CodeUpgradeProposed` | `code_upgrade_proposed` | `admin: Address` | `new_wasm_hash: BytesN<32>`, `effective_at: u64` | `set_code` — admin stages a bytecode upgrade; nothing changes until `effective_at` (two days later). A new proposal replaces the pending one and restarts the timelock. |
 | `CodeUpgradeCancelled` | `code_upgrade_cancelled` | `admin: Address` | `cancelled_wasm_hash: BytesN<32>` | `cancel_code_upgrade` — admin drops the pending bytecode upgrade. |
 | `CodeUpdated` | `code_updated` | `admin: Address` | `new_wasm_hash: BytesN<32>` | `apply_code_upgrade` — admin switches the escrow contract to the staged WASM bytecode in place, once `effective_at` has passed. |
+| `AdminTransferProposed` | `admin_transfer_proposed` | `admin: Address` | `pending_admin: Address` | `propose_admin` — current admin proposes a new admin; takes effect only once the proposed address accepts. Proposing again replaces any earlier pending address. |
+| `AdminTransferAccepted` | `admin_transfer_accepted` | `old_admin: Address` | `new_admin: Address` | `accept_admin` — the proposed admin accepts and becomes admin; the old admin loses privileges immediately. |
+| `AdminTransferCancelled` | `admin_transfer_cancelled` | `admin: Address` | `pending_admin: Address` | `cancel_admin_transfer` — current admin cancels a pending admin transfer. |
 
 > **Partial release accounting.** `MilestoneReleased` is emitted by **both**
 > `release_milestone` and `release_partial`, and its `amount` is the sum paid by
@@ -195,6 +198,9 @@ Data fields are listed in declaration order (map keys are field-name symbols).
 | `CodeUpgradeProposed` | `code_upgrade_proposed` | `admin: Address` | `new_wasm_hash: BytesN<32>`, `effective_at: u64` | `set_code` — admin stages a bytecode upgrade; nothing changes until `effective_at` (two days later). A new proposal replaces the pending one and restarts the timelock. |
 | `CodeUpgradeCancelled` | `code_upgrade_cancelled` | `admin: Address` | `cancelled_wasm_hash: BytesN<32>` | `cancel_code_upgrade` — admin drops the pending bytecode upgrade. |
 | `CodeUpdated` | `code_updated` | `admin: Address` | `new_wasm_hash: BytesN<32>` | `apply_code_upgrade` — admin switches the dispute contract to the staged WASM bytecode in place, once `effective_at` has passed. |
+| `AdminTransferProposed` | `admin_transfer_proposed` | `admin: Address` | `pending_admin: Address` | `propose_admin` — current admin proposes a new admin; takes effect only once the proposed address accepts. Proposing again replaces any earlier pending address. |
+| `AdminTransferAccepted` | `admin_transfer_accepted` | `old_admin: Address` | `new_admin: Address` | `accept_admin` — the proposed admin accepts and becomes admin; the old admin loses privileges immediately. |
+| `AdminTransferCancelled` | `admin_transfer_cancelled` | `admin: Address` | `pending_admin: Address` | `cancel_admin_transfer` — current admin cancels a pending admin transfer. |
 
 > `ThresholdUpdated` is emitted by `set_threshold` only, after the new value is
 > validated and stored. `set_panel` also writes a threshold and emits
@@ -229,6 +235,9 @@ Data fields are listed in declaration order (map keys are field-name symbols).
 | `Unpaused` | `unpaused` | `admin: Address` | none | `unpause`: admin resumes ratings. |
 | `Rated` | `rated` | `escrow_id: u64` | `rater: Address`, `ratee: Address`, `score: u32`, `count: u64`, `total_score: u64` | `submit` — client or freelancer rates the counterparty on a `Completed` escrow; records one-time `(escrow_id, rater)` rating and updates the ratee's weighted aggregate. |
 | `CodeUpdated` | `code_updated` | `admin: Address` | `new_wasm_hash: BytesN<32>` | `set_code`: admin upgrades the reputation contract WASM bytecode in place. |
+| `AdminTransferProposed` | `admin_transfer_proposed` | `admin: Address` | `pending_admin: Address` | `propose_admin` — current admin proposes a new admin; takes effect only once the proposed address accepts. Proposing again replaces any earlier pending address. |
+| `AdminTransferAccepted` | `admin_transfer_accepted` | `old_admin: Address` | `new_admin: Address` | `accept_admin` — the proposed admin accepts and becomes admin; the old admin loses privileges immediately. |
+| `AdminTransferCancelled` | `admin_transfer_cancelled` | `admin: Address` | `pending_admin: Address` | `cancel_admin_transfer` — current admin cancels a pending admin transfer. |
 
 `count` and `total_score` are the ratee's **weighted** aggregate after this rating
 (see [`REPUTATION.md`](./REPUTATION.md)); `total_score` is `sum(score * weight)`

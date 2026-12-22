@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import type { Server } from "node:http";
-import { Keypair, SorobanRpc } from "@stellar/stellar-sdk";
+import { Keypair, rpc as SorobanRpc } from "@stellar/stellar-sdk";
 import { isValidStellarAddress } from "../lib/stellarAddress";
 import {
   createDeliverableSchema,

@@ -4,7 +4,7 @@ import {
   Keypair,
   Networks,
   SorobanDataBuilder,
-  SorobanRpc,
+  rpc as SorobanRpc,
   TransactionBuilder,
   nativeToScVal,
   xdr,

@@ -35,13 +35,14 @@ import {
   Keypair,
   Networks,
   Operation,
-  SorobanRpc,
+  rpc as SorobanRpc,
   TransactionBuilder,
   nativeToScVal,
   scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
 import {
+  dispatchEvent,
   processContractEvents,
   type CursorStore,
   type IndexerStore,
@@ -65,9 +66,9 @@ const WASM_DIR = path.join(
   REPO_ROOT,
   "contracts/target/wasm32v1-none/release",
 );
-const ESCROW_WASM_PATH = path.join(WASM_DIR, "escrow_contract.wasm");
-const DISPUTE_WASM_PATH = path.join(WASM_DIR, "dispute_contract.wasm");
-const REPUTATION_WASM_PATH = path.join(WASM_DIR, "reputation_contract.wasm");
+const ESCROW_WASM_PATH = path.join(WASM_DIR, "escrow.wasm");
+const DISPUTE_WASM_PATH = path.join(WASM_DIR, "dispute.wasm");
+const REPUTATION_WASM_PATH = path.join(WASM_DIR, "reputation.wasm");
 
 function hasCompiledWasms(): boolean {
   return (
@@ -94,6 +95,30 @@ async function fundWithFriendbot(publicKey: string): Promise<void> {
   }
 }
 
+async function pollTransactionStatus(hash: string): Promise<{
+  status: string;
+  ledger?: number;
+}> {
+  const res = await fetch(SOROBAN_RPC_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "getTransaction",
+      params: { hash },
+    }),
+  });
+  const json = (await res.json()) as {
+    result?: { status: string; ledger?: number };
+    error?: { message?: string };
+  };
+  if (json.error) {
+    throw new Error(`getTransaction failed for ${hash}: ${json.error.message ?? "unknown error"}`);
+  }
+  return json.result ?? { status: "NOT_FOUND" };
+}
+
 async function submitSorobanTx(
   server: SorobanRpc.Server,
   signer: Keypair,
@@ -108,7 +133,12 @@ async function submitSorobanTx(
     .setTimeout(60)
     .build();
 
-  const prepared = await server.prepareTransaction(tx);
+  const sim = await server.simulateTransaction(tx);
+  if (SorobanRpc.Api.isSimulationError(sim)) {
+    throw new Error(`Simulation failed: ${sim.error}`);
+  }
+  const returnValue = SorobanRpc.Api.isSimulationSuccess(sim) ? sim.result?.retval : undefined;
+  const prepared = SorobanRpc.assembleTransaction(tx, sim).build();
   prepared.sign(signer);
 
   const sendRes = await server.sendTransaction(prepared);
@@ -117,15 +147,15 @@ async function submitSorobanTx(
   }
 
   for (let i = 0; i < 40; i++) {
-    const txRes = await server.getTransaction(sendRes.hash);
-    if (txRes.status === SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
+    const txRes = await pollTransactionStatus(sendRes.hash);
+    if (txRes.status === "SUCCESS") {
       return {
         hash: sendRes.hash,
-        ledger: txRes.ledger,
-        returnValue: txRes.returnValue,
+        ledger: txRes.ledger ?? 0,
+        returnValue,
       };
     }
-    if (txRes.status === SorobanRpc.Api.GetTransactionStatus.FAILED) {
+    if (txRes.status === "FAILED") {
       throw new Error(`Transaction ${sendRes.hash} failed on-chain`);
     }
     await new Promise((r) => setTimeout(r, 500));
@@ -178,7 +208,7 @@ async function deployWasmContract(
   const createRes = await submitSorobanTx(
     server,
     deployer,
-    Operation.createContract({
+    Operation.createCustomContract({
       address: Address.fromString(deployer.publicKey()),
       wasmHash,
       constructorArgs,
@@ -260,6 +290,15 @@ describe.skipIf(!canRunLive)("Complete Escrow, Dispute & Reputation E2E (Live So
       disputeContract.call(
         "init",
         adminVal,
+        nativeToScVal([new Address(admin.publicKey())], { type: "vec" }),
+        nativeToScVal(1, { type: "u32" }),
+      ),
+    );
+    await submitSorobanTx(
+      server,
+      admin,
+      disputeContract.call(
+        "set_panel",
         nativeToScVal([new Address(arbitrator.publicKey())], { type: "vec" }),
         nativeToScVal(1, { type: "u32" }),
       ),
@@ -414,7 +453,8 @@ describe.skipIf(!canRunLive)("Complete Escrow, Dispute & Reputation E2E (Live So
       disputeContract.call(
         "arbitrate",
         nativeToScVal(createdDisputeId, { type: "u64" }),
-        new Address(escrowId).toScVal(),
+        nativeToScVal(disputeClientShare, { type: "i128" }),
+        nativeToScVal(disputeFreelancerShare, { type: "i128" }),
       ),
     );
     txHashes.push(arbitrateRes.hash);
@@ -461,7 +501,7 @@ describe.skipIf(!canRunLive)("Complete Escrow, Dispute & Reputation E2E (Live So
       "get_aggregate",
       new Address(freelancer.publicKey()).toScVal(),
     )) as { total_score: bigint; count: bigint };
-    expect(BigInt(aggregate.total_score)).toBe(5n);
+    expect(BigInt(aggregate.total_score)).toBe(5000n);
     expect(BigInt(aggregate.count)).toBe(1n);
   }, 90_000);
 
@@ -472,10 +512,11 @@ describe.skipIf(!canRunLive)("Complete Escrow, Dispute & Reputation E2E (Live So
       clientAddress: client.publicKey(),
       freelancerAddress: freelancer.publicKey(),
       status: "OPEN",
-      totalAmount: 1000n,
+      asset: "XLM",
+      totalAmount: "0.0001",
       milestones: [
-        { id: "m0", index: 0, amount: 400n, released: false, releasedAmount: 0n },
-        { id: "m1", index: 1, amount: 600n, released: false, releasedAmount: 0n },
+        { id: "m0", index: 0, amount: "0.00004", status: "PENDING", releasedAmount: "0" },
+        { id: "m1", index: 1, amount: "0.00006", status: "PENDING", releasedAmount: "0" },
       ],
     };
     const disputeRows: Record<string, unknown>[] = [];
@@ -508,10 +549,19 @@ describe.skipIf(!canRunLive)("Complete Escrow, Dispute & Reputation E2E (Live So
         },
       },
       dispute: {
-        updateMany: async () => ({ count: 1 }),
+        findUnique: async () => (disputeRows[0] ?? null) as never,
+        findFirst: async () => (disputeRows[0] ?? null) as never,
+        update: async ({ data }: { data: Record<string, unknown> }) => {
+          if (disputeRows[0]) Object.assign(disputeRows[0], data);
+          return disputeRows[0] as never;
+        },
+        updateMany: async ({ data }: { data: Record<string, unknown> }) => {
+          if (disputeRows[0]) Object.assign(disputeRows[0], data);
+          return { count: disputeRows[0] ? 1 : 0 } as never;
+        },
         upsert: async ({ create, update }: { create: Record<string, unknown>; update: Record<string, unknown> }) => {
           if (disputeRows.length === 0) {
-            disputeRows.push({ ...create });
+            disputeRows.push({ id: "e2e-dispute-1", ...create });
           } else {
             Object.assign(disputeRows[0], update);
           }
@@ -543,11 +593,15 @@ describe.skipIf(!canRunLive)("Complete Escrow, Dispute & Reputation E2E (Live So
       getLatestLedger: async () => (await server.getLatestLedger()).sequence,
     };
 
-    await processContractEvents(source, cursor, [escrowId, disputeId, reputationId], store);
+    await processContractEvents(source, cursor, [escrowId, disputeId, reputationId], (event) =>
+      dispatchEvent(event, store),
+    );
 
-    expect(jobRow.status).toBe("RESOLVED");
-    expect((jobRow.milestones as Array<Record<string, unknown>>)[0].released).toBe(true);
+    expect(jobRow.status).toBe("COMPLETED");
+    expect((jobRow.milestones as Array<Record<string, unknown>>)[0].status).toBe("RELEASED");
+    expect((jobRow.milestones as Array<Record<string, unknown>>)[1].status).toBe("RELEASED");
     expect(disputeRows.length).toBeGreaterThanOrEqual(1);
+    expect(disputeRows[0].status).toBe("RESOLVED");
     expect(ratingRows.length).toBeGreaterThanOrEqual(1);
     expect(txHashes.length).toBeGreaterThanOrEqual(6);
   }, 30_000);

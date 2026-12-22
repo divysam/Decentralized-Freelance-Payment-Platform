@@ -2,7 +2,7 @@ import {
   Account,
   BASE_FEE,
   Contract,
-  SorobanRpc,
+  rpc as SorobanRpc,
   TransactionBuilder,
   type Transaction,
   type xdr,

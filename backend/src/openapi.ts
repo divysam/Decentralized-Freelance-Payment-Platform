@@ -40,6 +40,7 @@ import {
   createProposalSchema,
   savedJobsQuerySchema,
   transactionHistoryQuerySchema,
+  updateJobSchema,
 } from "./lib/schemas";
 import { authSchema, challengeSchema, updateSchema } from "./routes/users";
 import {
@@ -786,6 +787,26 @@ registry.registerPath({
       "The job",
     ),
     404: errors[404],
+  },
+});
+
+registry.registerPath({
+  method: "patch",
+  path: "/api/jobs/{id}",
+  tags: ["Jobs"],
+  summary: "Edit an unfunded, unassigned CREATED job (client only)",
+  security: auth,
+  request: {
+    params: z.object({ id: z.string() }),
+    body: { content: { "application/json": { schema: updateJobSchema } } },
+  },
+  responses: {
+    200: json(job, "The updated job"),
+    400: errors[400],
+    401: errors[401],
+    403: errors[403],
+    404: errors[404],
+    409: errors[409],
   },
 });
 

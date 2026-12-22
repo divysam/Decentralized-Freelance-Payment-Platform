@@ -28,7 +28,7 @@ import {
   Contract,
   Networks,
   scValToNative,
-  SorobanRpc,
+  rpc as SorobanRpc,
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
 

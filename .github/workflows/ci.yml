@@ -339,7 +339,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
         env:
-          NETWORK: standalone
+          NETWORK: local
     env:
       SOROBAN_RPC_URL: http://localhost:8000/soroban/rpc
       FRIENDBOT_URL: http://localhost:8000/friendbot

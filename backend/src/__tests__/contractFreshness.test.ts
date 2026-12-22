@@ -22,7 +22,7 @@ import {
   resetContractFreshnessAlertState,
 } from "../lib/alerts";
 import { contractFreshnessStatus, contractConfigMismatchCount } from "../lib/metrics";
-import type { SorobanRpc } from "@stellar/stellar-sdk";
+import type { rpc as SorobanRpc } from "@stellar/stellar-sdk";
 
 /**
  * Synthetic ids — never a real deployment. Each is 56 chars starting with `C`

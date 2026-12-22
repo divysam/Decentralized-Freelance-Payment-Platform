@@ -60,8 +60,8 @@ vi.mock("@stellar/stellar-sdk", async (importOriginal) => {
   }
   return {
     ...actual,
-    SorobanRpc: {
-      ...actual.SorobanRpc,
+    rpc: {
+      ...actual.rpc,
       Server: FakeServer,
       assembleTransaction: () => ({ build: () => ({ toXDR: () => "assembled-xdr" }) }),
     },
@@ -347,7 +347,7 @@ describe("POST /api/reputation — duplicate rating handling", () => {
   it("returns 400 with a readable message when simulation fails with AlreadyRated (#5)", async () => {
     h.rating.findUnique.mockResolvedValue(null);
     // Override the SDK mock to return a simulation error for this test only.
-    const { SorobanRpc } = await import("@stellar/stellar-sdk");
+    const { rpc: SorobanRpc } = await import("@stellar/stellar-sdk");
     // Re-mock just the simulation method to return an error.
     vi.spyOn(
       SorobanRpc.Server.prototype,

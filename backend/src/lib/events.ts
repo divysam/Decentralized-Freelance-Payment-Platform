@@ -61,6 +61,9 @@ export const KNOWN_EVENTS = new Set([
   "paused",
   "unpaused",
   "panel_updated",
+  "admin_transfer_proposed",
+  "admin_transfer_accepted",
+  "admin_transfer_cancelled",
 ]);
 
 export interface ContractEventLike {

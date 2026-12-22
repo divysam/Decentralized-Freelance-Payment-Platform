@@ -57,7 +57,7 @@
  */
 
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { SorobanRpc, xdr } from "@stellar/stellar-sdk";
+import { rpc as SorobanRpc, xdr } from "@stellar/stellar-sdk";
 import type { DisputeStatus, JobStatus, MilestoneStatus, NotificationType } from "@prisma/client";
 import { recordImmutableDisputeResolution } from "./lib/disputeResolution";
 import { config } from "./config";
@@ -354,7 +354,9 @@ async function poll() {
 
     const source: SorobanEventSource = {
       getEvents: async (request) => {
-        const response = await rpcServer.getEvents(request);
+        const response = await rpcServer.getEvents(
+          request as SorobanRpc.Api.GetEventsRequest,
+        );
         cachedChainTip = Math.max(cachedChainTip ?? 0, response.latestLedger);
         return response;
       },
@@ -866,6 +868,9 @@ export const EVENT_TOPIC_FIELDS: Record<string, string[]> = {
   paused: ["admin"],
   unpaused: ["admin"],
   panel_updated: ["admin"],
+  admin_transfer_proposed: ["admin"],
+  admin_transfer_accepted: ["old_admin"],
+  admin_transfer_cancelled: ["admin"],
 };
 
 /**
@@ -1089,6 +1094,9 @@ export const CONFIG_AUDIT_EVENTS = new Set([
   "escrow_contract_cancelled",
   "paused",
   "unpaused",
+  "admin_transfer_proposed",
+  "admin_transfer_accepted",
+  "admin_transfer_cancelled",
 ]);
 
 function toJsonSafe(value: unknown): unknown {

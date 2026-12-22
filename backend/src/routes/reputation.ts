@@ -8,14 +8,14 @@
 
 import { Router } from "express";
 import { z } from "zod";
-import { Contract, SorobanRpc } from "@stellar/stellar-sdk";
+import { Contract, rpc as SorobanRpc } from "@stellar/stellar-sdk";
 import { Prisma } from "@prisma/client";
 import { config } from "../config";
 import { buildReputationSubmitArgs } from "../lib/scval";
 import { isValidStellarAddress } from "../lib/stellarAddress";
 import { sanitizedTextSchema } from "../lib/sanitizeSchema";
 import { REPUTATION_ERROR_MESSAGES } from "../lib/contractErrors";
-import { buildTx } from "../lib/soroban";
+import { buildTx, sorobanServer } from "../lib/soroban";
 import { computeWeightedAggregate } from "../lib/reputation";
 import { invalidateFreelancerDirectory } from "../lib/cache";
 import { prisma } from "../db";
@@ -180,10 +180,7 @@ reputationRouter.post("/confirm", requireAuth, validate(confirmRatingSchema), as
       throw new AppError(409, "You have already rated this job.");
     }
 
-    const rpc = new SorobanRpc.Server(config.SOROBAN_RPC_URL, {
-      allowHttp: config.SOROBAN_RPC_URL.startsWith("http://"),
-    });
-    const tx = await rpc.getTransaction(txHash);
+    const tx = await sorobanServer.getTransaction(txHash);
     if (tx.status === SorobanRpc.Api.GetTransactionStatus.NOT_FOUND) {
       throw new AppError(409, "Transaction not found on-chain yet; retry shortly");
     }
